@@ -1,4 +1,4 @@
-package com.android.test.poseestimation2.data
+package com.android.test.repsenseai.data
 
 import android.graphics.PointF
 

@@ -4,19 +4,19 @@ plugins {
 }
 
 android {
-    namespace 'com.android.test.poseestimation2'
-    compileSdk 35
+    namespace = 'com.android.test.repsenseai'
+    compileSdk = 35
 
     defaultConfig {
-        applicationId "com.android.test.poseestimation2"
-        minSdk 24
-        targetSdk 35
-        versionCode 1
-        versionName "1.0"
+        applicationId = "com.android.test.repsenseai"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0"
 
-        multiDexEnabled true
+        multiDexEnabled = true
 
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -44,8 +44,8 @@ dependencies {
     implementation 'androidx.fragment:fragment-ktx:1.3.5'
 
     implementation 'org.tensorflow:tensorflow-lite:2.14.0'
-    implementation 'org.tensorflow:tensorflow-lite-gpu:2.5.0'
-    implementation 'org.tensorflow:tensorflow-lite-support:0.3.0'
+    implementation 'org.tensorflow:tensorflow-lite-gpu:2.14.0'
+    implementation 'org.tensorflow:tensorflow-lite-support:0.4.4'
 
     testImplementation libs.junit
     androidTestImplementation libs.androidx.junit

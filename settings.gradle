@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PoseEstimation2"
+rootProject.name = "RepSenseAI"
 include ':app'

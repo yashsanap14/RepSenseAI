@@ -1,4 +1,4 @@
-package com.android.test.poseestimation2
+package com.android.test.repsenseai
 
 import org.junit.Test
 
