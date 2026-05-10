@@ -1,23 +1,21 @@
 package com.android.test.repsenseai.motion
 
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.graphics.RectF
 import android.os.SystemClock
-import com.android.test.repsenseai.data.BodyPart
-import com.android.test.repsenseai.data.KeyPoint
-import com.android.test.repsenseai.data.Person
-import com.android.test.repsenseai.inference.InferenceEngine
+import com.android.test.repsenseai.data.JointPoint
+import com.android.test.repsenseai.data.PoseFrame
+import com.android.test.repsenseai.inference.PoseInferenceEngine
 
-class FrameProcessor(
-    private val detector: InferenceEngine,
-    private val smoother: PoseSmoother = PoseSmoother(alpha = 0.6f),
-    private val analyzer: ExerciseAnalyzer = ExerciseAnalyzer(),
+class MotionPipeline(
+    private val detector: PoseInferenceEngine,
+    private val smoother: MotionFilter = MotionFilter(alpha = 0.6f),
+    private val analyzer: RepTracker = RepTracker(),
     private val inferenceMaxSize: Int = 256
 ) {
     data class Result(
         val annotatedBitmap: Bitmap,
-        val analysis: ExerciseAnalyzer.Analysis,
+        val analysis: RepTracker.Analysis,
         val fps: Float,
         val latencyMs: Float,
         val confidence: Float,
@@ -29,11 +27,11 @@ class FrameProcessor(
     private var fps: Float = 0f
     private var useROI: Boolean = false
     private var temporalSmoothingEnabled: Boolean = false
-    private var previousPersonForRoi: Person? = null
+    private var previousPersonForRoi: PoseFrame? = null
     private var smoothedRoiRect: RectF? = null
     private val roiSmoothingAlpha = 0.7f
-    private var lastPersonForOverlay: Person? = null
-    private var lastAnalysisForOverlay: ExerciseAnalyzer.Analysis? = null
+    private var lastPersonForOverlay: PoseFrame? = null
+    private var lastAnalysisForOverlay: RepTracker.Analysis? = null
 
     fun reset() {
         smoother.reset()
@@ -61,7 +59,7 @@ class FrameProcessor(
     fun setTemporalSmoothingEnabled(enabled: Boolean) {
         if (temporalSmoothingEnabled == enabled) return
         temporalSmoothingEnabled = enabled
-        // Angle-based smoothing is handled inside ExerciseAnalyzer now.
+        // Angle-based smoothing is handled inside RepTracker now.
         analyzer.setAngleSmoothingEnabled(enabled)
     }
 
@@ -77,7 +75,7 @@ class FrameProcessor(
 
     fun isROIEnabled(): Boolean = useROI
 
-    fun summary(): ExerciseAnalyzer.Summary = analyzer.summary()
+    fun summary(): RepTracker.Summary = analyzer.summary()
 
     /**
      * For frame skipping: reuse the last inferred pose/analysis and just re-render on the new frame.
@@ -87,7 +85,7 @@ class FrameProcessor(
         val person = lastPersonForOverlay ?: return null
         val analysis = lastAnalysisForOverlay ?: return null
         val roiRect: RectF? = if (useROI) smoothedRoiRect else null
-        return DrawingUtils.drawAnnotatedFrame(
+        return OverlayRenderer.drawAnnotatedFrame(
             baseFrame = frame,
             person = person,
             analysis = analysis,
@@ -119,13 +117,29 @@ class FrameProcessor(
 
         val persons = detector.estimatePoses(inferenceBitmap)
         val person = persons.firstOrNull()
-        val mappedToCrop = person?.let { mapPersonToFrame(it, scaleX, scaleY) }
-        val mappedPerson = mappedToCrop?.let { mapPersonFromCropToFrame(it, offsetX, offsetY) }
+        val mappedToCrop = person?.let { mapPoseToFrame(it, scaleX, scaleY) }
+        val mappedPerson = mappedToCrop?.let { mapPoseFromCropToFrame(it, offsetX, offsetY) }
         val personForAnalysis = mappedPerson
+
+        // Minimal quality gate: skip analysis/ROI updates for low-confidence poses.
+        if (personForAnalysis != null && !personForAnalysis.isValid()) {
+            previousPersonForRoi = null
+            smoothedRoiRect = null
+            lastPersonForOverlay = null
+            lastAnalysisForOverlay = null
+            return Result(
+                annotatedBitmap = frame,
+                analysis = analyzer.analyze(null),
+                fps = fps,
+                latencyMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000f,
+                confidence = personForAnalysis.score,
+                meanKeypointConfidence = personForAnalysis.meanConfidence()
+            )
+        }
 
         val analysis = analyzer.analyze(personForAnalysis)
         val confidence = personForAnalysis?.score ?: 0f
-        val meanKeypointConfidence = personForAnalysis?.keyPoints?.map { it.score }?.average()?.toFloat() ?: 0f
+        val meanKeypointConfidence = personForAnalysis?.meanConfidence() ?: 0f
 
         // Update ROI state
         if (personForAnalysis != null) {
@@ -150,7 +164,7 @@ class FrameProcessor(
         val latencyMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000f
 
         val roiRect: RectF? = if (useROI) smoothedRoiRect else null
-        val annotated = DrawingUtils.drawAnnotatedFrame(
+        val annotated = OverlayRenderer.drawAnnotatedFrame(
             baseFrame = frame,
             person = personForAnalysis,
             analysis = analysis,
@@ -194,32 +208,32 @@ class FrameProcessor(
         return ResizeResult(resized, scaleX, scaleY)
     }
 
-    private fun mapPersonToFrame(person: Person, scaleX: Float, scaleY: Float): Person {
-        val outKeyPoints = person.keyPoints.map { kp ->
+    private fun mapPoseToFrame(pose: PoseFrame, scaleX: Float, scaleY: Float): PoseFrame {
+        val outKeyPoints = pose.keyPoints.map { kp ->
             val p = kp.coordinate
-            KeyPoint(
-                bodyPart = kp.bodyPart,
+            JointPoint(
+                jointType = kp.jointType,
                 coordinate = android.graphics.PointF(p.x * scaleX, p.y * scaleY),
                 score = kp.score
             )
         }
-        return Person(id = person.id, keyPoints = outKeyPoints, score = person.score)
+        return PoseFrame(id = pose.id, keyPoints = outKeyPoints, score = pose.score)
     }
 
-    private fun mapPersonFromCropToFrame(person: Person, offsetX: Float, offsetY: Float): Person {
-        val outKeyPoints = person.keyPoints.map { kp ->
+    private fun mapPoseFromCropToFrame(pose: PoseFrame, offsetX: Float, offsetY: Float): PoseFrame {
+        val outKeyPoints = pose.keyPoints.map { kp ->
             val p = kp.coordinate
-            KeyPoint(
-                bodyPart = kp.bodyPart,
+            JointPoint(
+                jointType = kp.jointType,
                 coordinate = android.graphics.PointF(p.x + offsetX, p.y + offsetY),
                 score = kp.score
             )
         }
-        return Person(id = person.id, keyPoints = outKeyPoints, score = person.score)
+        return PoseFrame(id = pose.id, keyPoints = outKeyPoints, score = pose.score)
     }
 
-    private fun getDynamicBoundingBox(person: Person, width: Int, height: Int): RectF {
-        val validKeypoints = person.keyPoints.filter { it.score > 0.3f }
+    private fun getDynamicBoundingBox(pose: PoseFrame, width: Int, height: Int): RectF {
+        val validKeypoints = pose.keyPoints.filter { it.score > 0.3f }
         if (validKeypoints.size < 6) {
             return RectF(0f, 0f, width.toFloat(), height.toFloat())
         }

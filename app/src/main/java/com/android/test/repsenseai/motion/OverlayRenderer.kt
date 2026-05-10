@@ -6,11 +6,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.RectF
-import com.android.test.repsenseai.data.BodyPart
-import com.android.test.repsenseai.data.Person
+import com.android.test.repsenseai.data.JointType
+import com.android.test.repsenseai.data.PoseFrame
 import kotlin.math.roundToInt
 
-object DrawingUtils {
+object OverlayRenderer {
     private const val ANGLE_TEXT_SIZE = 34f
 
     // Skeleton
@@ -18,24 +18,24 @@ object DrawingUtils {
     private const val SKELETON_STROKE = 4f
 
     private val bodyJoints = listOf(
-        Pair(BodyPart.NOSE, BodyPart.LEFT_EYE),
-        Pair(BodyPart.NOSE, BodyPart.RIGHT_EYE),
-        Pair(BodyPart.LEFT_EYE, BodyPart.LEFT_EAR),
-        Pair(BodyPart.RIGHT_EYE, BodyPart.RIGHT_EAR),
-        Pair(BodyPart.NOSE, BodyPart.LEFT_SHOULDER),
-        Pair(BodyPart.NOSE, BodyPart.RIGHT_SHOULDER),
-        Pair(BodyPart.LEFT_SHOULDER, BodyPart.LEFT_ELBOW),
-        Pair(BodyPart.LEFT_ELBOW, BodyPart.LEFT_WRIST),
-        Pair(BodyPart.RIGHT_SHOULDER, BodyPart.RIGHT_ELBOW),
-        Pair(BodyPart.RIGHT_ELBOW, BodyPart.RIGHT_WRIST),
-        Pair(BodyPart.LEFT_SHOULDER, BodyPart.RIGHT_SHOULDER),
-        Pair(BodyPart.LEFT_SHOULDER, BodyPart.LEFT_HIP),
-        Pair(BodyPart.RIGHT_SHOULDER, BodyPart.RIGHT_HIP),
-        Pair(BodyPart.LEFT_HIP, BodyPart.RIGHT_HIP),
-        Pair(BodyPart.LEFT_HIP, BodyPart.LEFT_KNEE),
-        Pair(BodyPart.LEFT_KNEE, BodyPart.LEFT_ANKLE),
-        Pair(BodyPart.RIGHT_HIP, BodyPart.RIGHT_KNEE),
-        Pair(BodyPart.RIGHT_KNEE, BodyPart.RIGHT_ANKLE)
+        Pair(JointType.NOSE, JointType.LEFT_EYE),
+        Pair(JointType.NOSE, JointType.RIGHT_EYE),
+        Pair(JointType.LEFT_EYE, JointType.LEFT_EAR),
+        Pair(JointType.RIGHT_EYE, JointType.RIGHT_EAR),
+        Pair(JointType.NOSE, JointType.LEFT_SHOULDER),
+        Pair(JointType.NOSE, JointType.RIGHT_SHOULDER),
+        Pair(JointType.LEFT_SHOULDER, JointType.LEFT_ELBOW),
+        Pair(JointType.LEFT_ELBOW, JointType.LEFT_WRIST),
+        Pair(JointType.RIGHT_SHOULDER, JointType.RIGHT_ELBOW),
+        Pair(JointType.RIGHT_ELBOW, JointType.RIGHT_WRIST),
+        Pair(JointType.LEFT_SHOULDER, JointType.RIGHT_SHOULDER),
+        Pair(JointType.LEFT_SHOULDER, JointType.LEFT_HIP),
+        Pair(JointType.RIGHT_SHOULDER, JointType.RIGHT_HIP),
+        Pair(JointType.LEFT_HIP, JointType.RIGHT_HIP),
+        Pair(JointType.LEFT_HIP, JointType.LEFT_KNEE),
+        Pair(JointType.LEFT_KNEE, JointType.LEFT_ANKLE),
+        Pair(JointType.RIGHT_HIP, JointType.RIGHT_KNEE),
+        Pair(JointType.RIGHT_KNEE, JointType.RIGHT_ANKLE)
     )
 
     // Reusable paints (avoid allocating every frame)
@@ -68,8 +68,8 @@ object DrawingUtils {
 
     fun drawAnnotatedFrame(
         baseFrame: Bitmap,
-        person: Person?,
-        analysis: ExerciseAnalyzer.Analysis?,
+        person: PoseFrame?,
+        analysis: RepTracker.Analysis?,
         showAngles: Boolean = true,
         roiRectPixels: RectF? = null
     ): Bitmap {
@@ -86,7 +86,7 @@ object DrawingUtils {
         return out
     }
 
-    fun drawSkeleton(canvas: Canvas, person: Person, formOk: Boolean) {
+    fun drawSkeleton(canvas: Canvas, person: PoseFrame, formOk: Boolean) {
         skeletonLinePaint.color = if (formOk) Color.GREEN else Color.RED
         bodyJoints.forEach { (a, b) ->
             val pa = person.keyPoints[a.position]
@@ -104,9 +104,9 @@ object DrawingUtils {
         }
     }
 
-    fun drawAngles(canvas: Canvas, person: Person, analysis: ExerciseAnalyzer.Analysis) {
+    fun drawAngles(canvas: Canvas, person: PoseFrame, analysis: RepTracker.Analysis) {
         analysis.kneeAngleDeg?.let { knee ->
-            val kneePoint = averagePoint(person, BodyPart.LEFT_KNEE, BodyPart.RIGHT_KNEE) ?: return@let
+            val kneePoint = averagePoint(person, JointType.LEFT_KNEE, JointType.RIGHT_KNEE) ?: return@let
             // Offset to reduce overlap with skeleton lines
             canvas.drawText(
                 "Knee: ${knee.roundToInt()}°",
@@ -116,7 +116,7 @@ object DrawingUtils {
             )
         }
         analysis.backAngleDeg?.let { back ->
-            val hipPoint = averagePoint(person, BodyPart.LEFT_HIP, BodyPart.RIGHT_HIP) ?: return@let
+            val hipPoint = averagePoint(person, JointType.LEFT_HIP, JointType.RIGHT_HIP) ?: return@let
             canvas.drawText(
                 "Back: ${back.roundToInt()}°",
                 hipPoint.x + 14f,
@@ -126,7 +126,7 @@ object DrawingUtils {
         }
     }
 
-    private fun averagePoint(person: Person, a: BodyPart, b: BodyPart): PointF? {
+    private fun averagePoint(person: PoseFrame, a: JointType, b: JointType): PointF? {
         val pa = person.keyPoints[a.position].coordinate
         val pb = person.keyPoints[b.position].coordinate
         return PointF((pa.x + pb.x) / 2f, (pa.y + pb.y) / 2f)

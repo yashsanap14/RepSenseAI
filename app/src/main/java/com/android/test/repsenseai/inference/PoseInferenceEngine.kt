@@ -24,14 +24,14 @@ enum class DelegateType {
     NNAPI
 }
 
-class InferenceEngine(
+class PoseInferenceEngine(
     private val interpreter: Interpreter,
     private var gpuDelegate: GpuDelegate?,
     val delegateType: DelegateType,
     val modelSizeBytes: Long,
     val modelPath: String
 ) :
-    PoseDetector {
+    PoseEstimatorCore {
 
     companion object {
         private const val MIN_CROP_KEYPOINT_SCORE = .2f
@@ -60,7 +60,7 @@ class InferenceEngine(
             context: Context,
             modelPath: String,
             delegateType: DelegateType = DelegateType.NNAPI
-        ): InferenceEngine {
+        ): PoseInferenceEngine {
             val options = Interpreter.Options()
             var gpuDelegate: GpuDelegate? = null
             var effectiveDelegateType = delegateType
@@ -113,7 +113,7 @@ class InferenceEngine(
                     0L
                 }
             }
-            return InferenceEngine(
+            return PoseInferenceEngine(
                 Interpreter(
                     FileUtil.loadMappedFile(
                         context,
@@ -128,7 +128,7 @@ class InferenceEngine(
         }
 
         // default to lightning fp32.
-        fun create(context: Context): InferenceEngine =
+        fun create(context: Context): PoseInferenceEngine =
             create(context, LIGHTNING_FP32_ASSET, DelegateType.NNAPI)
 
         private fun isNnapiBlacklistedDevice(): Boolean {
@@ -160,7 +160,7 @@ class InferenceEngine(
 
     fun lastCropRectPixels(): RectF? = lastCropRectPixels
 
-    override fun estimatePoses(bitmap: Bitmap): List<Person> {
+    override fun estimatePoses(bitmap: Bitmap): List<PoseFrame> {
         val inferenceStartTimeNanos = SystemClock.elapsedRealtimeNanos()
         if (cropRegion == null || !useROI) {
             cropRegion = initRectF(bitmap.width, bitmap.height)
@@ -168,7 +168,7 @@ class InferenceEngine(
         var totalScore = 0f
 
         val numKeyPoints = outputShape[2]
-        val keyPoints = mutableListOf<KeyPoint>()
+        val keyPoints = mutableListOf<JointPoint>()
 
         cropRegion?.run {
             val rect = RectF(
@@ -207,8 +207,8 @@ class InferenceEngine(
                     positions.add(y)
                     val score = output[idx * 3 + 2]
                     keyPoints.add(
-                        KeyPoint(
-                            BodyPart.fromInt(idx),
+                        JointPoint(
+                            JointType.fromInt(idx),
                             PointF(
                                 x,
                                 y
@@ -240,7 +240,7 @@ class InferenceEngine(
         }
         lastInferenceTimeNanos =
             SystemClock.elapsedRealtimeNanos() - inferenceStartTimeNanos
-        return listOf(Person(keyPoints = keyPoints, score = totalScore / numKeyPoints))
+        return listOf(PoseFrame(keyPoints = keyPoints, score = totalScore / numKeyPoints))
     }
 
     override fun lastInferenceTimeNanos(): Long = lastInferenceTimeNanos
@@ -312,12 +312,12 @@ class InferenceEngine(
      * This function checks whether the model is confident at predicting one of the
      * shoulders/hips which is required to determine a good crop region.
      */
-    private fun torsoVisible(keyPoints: List<KeyPoint>): Boolean {
-        return ((keyPoints[BodyPart.LEFT_HIP.position].score > MIN_CROP_KEYPOINT_SCORE).or(
-            keyPoints[BodyPart.RIGHT_HIP.position].score > MIN_CROP_KEYPOINT_SCORE
+    private fun torsoVisible(keyPoints: List<JointPoint>): Boolean {
+        return ((keyPoints[JointType.LEFT_HIP.position].score > MIN_CROP_KEYPOINT_SCORE).or(
+            keyPoints[JointType.RIGHT_HIP.position].score > MIN_CROP_KEYPOINT_SCORE
         )).and(
-            (keyPoints[BodyPart.LEFT_SHOULDER.position].score > MIN_CROP_KEYPOINT_SCORE).or(
-                keyPoints[BodyPart.RIGHT_SHOULDER.position].score > MIN_CROP_KEYPOINT_SCORE
+            (keyPoints[JointType.LEFT_SHOULDER.position].score > MIN_CROP_KEYPOINT_SCORE).or(
+                keyPoints[JointType.RIGHT_SHOULDER.position].score > MIN_CROP_KEYPOINT_SCORE
             )
         )
     }
@@ -332,15 +332,15 @@ class InferenceEngine(
      * function returns a default crop which is the full image padded to square.
      */
     private fun determineRectF(
-        keyPoints: List<KeyPoint>,
+        keyPoints: List<JointPoint>,
         imageWidth: Int,
         imageHeight: Int
     ): RectF {
-        val targetKeyPoints = mutableListOf<KeyPoint>()
+        val targetKeyPoints = mutableListOf<JointPoint>()
         keyPoints.forEach {
             targetKeyPoints.add(
-                KeyPoint(
-                    it.bodyPart,
+                JointPoint(
+                    it.jointType,
                     PointF(
                         it.coordinate.x,
                         it.coordinate.y
@@ -351,11 +351,11 @@ class InferenceEngine(
         }
         if (torsoVisible(keyPoints)) {
             val centerX =
-                (targetKeyPoints[BodyPart.LEFT_HIP.position].coordinate.x +
-                        targetKeyPoints[BodyPart.RIGHT_HIP.position].coordinate.x) / 2f
+                (targetKeyPoints[JointType.LEFT_HIP.position].coordinate.x +
+                        targetKeyPoints[JointType.RIGHT_HIP.position].coordinate.x) / 2f
             val centerY =
-                (targetKeyPoints[BodyPart.LEFT_HIP.position].coordinate.y +
-                        targetKeyPoints[BodyPart.RIGHT_HIP.position].coordinate.y) / 2f
+                (targetKeyPoints[JointType.LEFT_HIP.position].coordinate.y +
+                        targetKeyPoints[JointType.RIGHT_HIP.position].coordinate.y) / 2f
 
             val torsoAndBodyDistances =
                 determineTorsoAndBodyDistances(keyPoints, targetKeyPoints, centerX, centerY)
@@ -395,16 +395,16 @@ class InferenceEngine(
      * used to determine the crop size. See determineRectF for more detail.
      */
     private fun determineTorsoAndBodyDistances(
-        keyPoints: List<KeyPoint>,
-        targetKeyPoints: List<KeyPoint>,
+        keyPoints: List<JointPoint>,
+        targetKeyPoints: List<JointPoint>,
         centerX: Float,
         centerY: Float
-    ): TorsoAndBodyDistance {
+    ): BodyScaleMetrics {
         val torsoJoints = listOf(
-            BodyPart.LEFT_SHOULDER.position,
-            BodyPart.RIGHT_SHOULDER.position,
-            BodyPart.LEFT_HIP.position,
-            BodyPart.RIGHT_HIP.position
+            JointType.LEFT_SHOULDER.position,
+            JointType.RIGHT_SHOULDER.position,
+            JointType.LEFT_HIP.position,
+            JointType.RIGHT_HIP.position
         )
 
         var maxTorsoYRange = 0f
@@ -426,7 +426,7 @@ class InferenceEngine(
             if (distY > maxBodyYRange) maxBodyYRange = distY
             if (distX > maxBodyXRange) maxBodyXRange = distX
         }
-        return TorsoAndBodyDistance(
+        return BodyScaleMetrics(
             maxTorsoYRange,
             maxTorsoXRange,
             maxBodyYRange,

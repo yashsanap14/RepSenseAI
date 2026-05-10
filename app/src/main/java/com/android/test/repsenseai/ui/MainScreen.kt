@@ -1,4 +1,4 @@
-package com.android.test.repsenseai.ui
+package com.android.test.repsenseai
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -22,16 +22,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import com.android.test.repsenseai.R
-import com.android.test.repsenseai.experiment.ExperimentConfig
+import com.android.test.repsenseai.experiment.BenchmarkConfig
 import com.android.test.repsenseai.experiment.ExperimentSuite
 import com.android.test.repsenseai.inference.DelegateType
-import com.android.test.repsenseai.inference.InferenceEngine
 import com.android.test.repsenseai.inference.ModelAssets
-import com.android.test.repsenseai.inference.ModelVariant
-import com.android.test.repsenseai.core.FramePipeline
-import com.android.test.repsenseai.logging.MetricsRecorder
-import com.android.test.repsenseai.motion.FrameProcessor
+import com.android.test.repsenseai.inference.ModelProfile
+import com.android.test.repsenseai.inference.PoseInferenceEngine
+import com.android.test.repsenseai.logging.PerformanceLogger
+import com.android.test.repsenseai.motion.MotionPipeline
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -42,9 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
-class MainScreen : AppCompatActivity() {
-    // https://github.com/tensorflow/examples/blob/master/lite/examples/pose_estimation/android/app/build.gradle
-
+class PoseDashboard : AppCompatActivity() {
     companion object {
         private const val FRAGMENT_DIALOG = "dialog"
         private const val GROUND_TRUTH_REPS = 10
@@ -72,12 +68,12 @@ class MainScreen : AppCompatActivity() {
     private lateinit var btnStopSession: Button
     private lateinit var startTestButton: Button
     private lateinit var bottomSheetExpandedContent: View
-    private var cameraController: FramePipeline? = null
-    private var moveNet: InferenceEngine? = null
-    private var frameProcessor: FrameProcessor? = null
-    private var metricsLogger: MetricsRecorder? = null
+    private var cameraController: StreamProcessor? = null
+    private var moveNet: PoseInferenceEngine? = null
+    private var frameProcessor: MotionPipeline? = null
+    private var metricsLogger: PerformanceLogger? = null
     private val isProcessing = AtomicBoolean(false)
-    private var selectedModel: ModelVariant = ModelVariant.LIGHTNING_FP32
+    private var selectedModel: ModelProfile = ModelProfile.LIGHTNING_FP32
     private var selectedDelegate: DelegateType = DelegateType.NNAPI
     private var lastFrameTimeMs: Long = 0L
     private var isSessionActive: Boolean = false
@@ -88,6 +84,7 @@ class MainScreen : AppCompatActivity() {
     private var smoothingEnabled = false
     private var frameSkipEnabled = false
     private var frameCount = 0
+    private var detectedExerciseLabel: String = "Detecting…"
 
     /** Prevents spinner/switch listeners from firing duplicate recreates during programmatic config. */
     private var suppressConfigCallbacks = false
@@ -131,7 +128,7 @@ class MainScreen : AppCompatActivity() {
         ivPreview = findViewById(R.id.ivPreview)
         bottomSheetExpandedContent = findViewById(R.id.bottomSheetExpandedContent)
         setupBottomSheet()
-        tvExercise.text = "Squat"
+        tvExercise.text = detectedExerciseLabel
         setRoiUi(false)
         smoothingEnabled = smoothingSwitch.isChecked
         frameSkipEnabled = frameSkipSwitch.isChecked
@@ -237,7 +234,7 @@ class MainScreen : AppCompatActivity() {
             if (showToast) Toast.makeText(this, "Model not ready yet", Toast.LENGTH_SHORT).show()
             return false
         }
-        metricsLogger = MetricsRecorder(
+        metricsLogger = PerformanceLogger(
             context = this,
             modelName = selectedModel.name,
             delegateName = selectedDelegate.name,
@@ -273,7 +270,7 @@ class MainScreen : AppCompatActivity() {
     }
 
     private fun setupSpinners() {
-        val modelItems = ModelVariant.values().map { it.name }
+        val modelItems = ModelProfile.values().map { it.name }
         modelSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modelItems)
 
         val delegateItems = DelegateType.values().map { it.name }
@@ -285,7 +282,7 @@ class MainScreen : AppCompatActivity() {
         modelSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>, view: android.view.View?, position: Int, id: Long) {
                 if (suppressConfigCallbacks) return
-                val newModel = ModelVariant.values()[position]
+                val newModel = ModelProfile.values()[position]
                 if (newModel != selectedModel) {
                     selectedModel = newModel
                     requestRecreateDetector()
@@ -307,7 +304,7 @@ class MainScreen : AppCompatActivity() {
         }
     }
 
-    private fun applyExperimentConfig(config: ExperimentConfig) {
+    private fun applyExperimentConfig(config: BenchmarkConfig) {
         suppressConfigCallbacks = true
         try {
             selectedModel = config.model
@@ -375,7 +372,7 @@ class MainScreen : AppCompatActivity() {
             }
             Log.d("EXPERIMENT", "All experiments completed")
             withContext(Dispatchers.Main) {
-                Toast.makeText(this@MainScreen, "All experiments completed", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@PoseDashboard, "All experiments completed", Toast.LENGTH_LONG).show()
             }
         } finally {
             withContext(Dispatchers.Main) {
@@ -385,7 +382,7 @@ class MainScreen : AppCompatActivity() {
         }
     }
 
-    private suspend fun runSingleConfig(config: ExperimentConfig) {
+    private suspend fun runSingleConfig(config: BenchmarkConfig) {
         withContext(Dispatchers.Main) {
             applyExperimentConfig(config)
             resetExperimentCounters()
@@ -444,18 +441,18 @@ class MainScreen : AppCompatActivity() {
             }
 
         val detector = try {
-            InferenceEngine.create(this, modelPath, effectiveDelegate)
+            PoseInferenceEngine.create(this, modelPath, effectiveDelegate)
         } catch (t: Throwable) {
             if (!automationInProgress) {
                 Toast.makeText(this, "Delegate/model not supported: ${t.javaClass.simpleName}", Toast.LENGTH_SHORT).show()
             }
             // Fallback to CPU
-            InferenceEngine.create(this, modelPath, DelegateType.CPU)
+            PoseInferenceEngine.create(this, modelPath, DelegateType.CPU)
         }
         withContext(Dispatchers.Main) {
             if (modelGeneration.get() == newGen) {
                 moveNet = detector
-                frameProcessor = FrameProcessor(detector).also {
+                frameProcessor = MotionPipeline(detector).also {
                     it.setUseROI(switchRoi.isChecked)
                     it.setTemporalSmoothingEnabled(smoothingSwitch.isChecked)
                 }
@@ -506,9 +503,9 @@ class MainScreen : AppCompatActivity() {
         if (cameraController == null) {
             // (Re)create detector + processor once per camera session
             val modelPath = ModelAssets.getModelPath(selectedModel)
-            val detector = InferenceEngine.create(this, modelPath, selectedDelegate)
+            val detector = PoseInferenceEngine.create(this, modelPath, selectedDelegate)
             moveNet = detector
-            frameProcessor = FrameProcessor(detector).also {
+            frameProcessor = MotionPipeline(detector).also {
                 it.setUseROI(switchRoi.isChecked)
                 it.setTemporalSmoothingEnabled(smoothingSwitch.isChecked)
             }
@@ -516,7 +513,7 @@ class MainScreen : AppCompatActivity() {
             frameCount = 0
             processedFrames.set(0)
 
-            cameraController = FramePipeline(this, object : FramePipeline.CameraSourceListener {
+            cameraController = StreamProcessor(this, object : StreamProcessor.CameraSourceListener {
                 override fun onFrame(bitmap: android.graphics.Bitmap) {
                     val genAtStart = modelGeneration.get()
                     val processor = frameProcessor ?: return
@@ -590,7 +587,24 @@ class MainScreen : AppCompatActivity() {
                             if (modelGeneration.get() == genAtStart) {
                                 ivPreview.setImageBitmap(result.annotatedBitmap)
                                 tvReps.text = "Reps: ${result.analysis.reps}"
-                                tvFeedback.text = prioritizeFeedback(result.analysis.feedback).orEmpty()
+                                // If no person is detected, reset UI labels back to "Detecting…"
+                                if (result.analysis.stateLabel == "No person") {
+                                    detectedExerciseLabel = "Detecting…"
+                                    tvExercise.text = detectedExerciseLabel
+                                    tvFeedback.text = ""
+                                } else {
+                                    tvFeedback.text = prioritizeFeedback(result.analysis.feedback).orEmpty()
+
+                                    // Lightweight exercise detection (non-hardcoded label):
+                                    // if we observe a real knee bend, classify as Squat session.
+                                    val knee = result.analysis.kneeAngleDeg
+                                    if (knee != null && knee < 145f) {
+                                        detectedExerciseLabel = "Squat"
+                                    } else if (detectedExerciseLabel == "Detecting…" && knee != null) {
+                                        detectedExerciseLabel = "General Pose"
+                                    }
+                                    tvExercise.text = detectedExerciseLabel
+                                }
                                 tvFPS.text = "FPS: ${"%.2f".format(smoothFps)}"
                                 tvLatency.text = "Latency: ${"%.0f".format(result.latencyMs)} ms"
                                 tvConfidence.text = "Conf: ${"%.2f".format(result.meanKeypointConfidence)}"
@@ -619,8 +633,10 @@ class MainScreen : AppCompatActivity() {
     private fun prioritizeFeedback(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         return when {
+            raw.contains("Go slow", ignoreCase = true) -> "Go slow"
             raw.contains("Go lower", ignoreCase = true) -> "Go lower"
             raw.contains("Keep back straight", ignoreCase = true) -> "Keep back straight"
+            raw.contains("Stand tall", ignoreCase = true) -> "Stand tall"
             else -> raw.lineSequence().firstOrNull()?.trim().takeIf { !it.isNullOrBlank() }
         }
     }

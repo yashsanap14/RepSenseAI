@@ -1,4 +1,4 @@
-package com.android.test.repsenseai.utils
+package com.android.test.repsenseai
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -11,7 +11,7 @@ import android.renderscript.RenderScript
 import android.renderscript.ScriptIntrinsicYuvToRGB
 import java.nio.ByteBuffer
 
-class ImageConverter(context: Context) {
+class FrameConverter(context: Context) {
     private val rs = RenderScript.create(context)
     private val scriptYuvToRgb = ScriptIntrinsicYuvToRGB.create(rs, Element.U8_4(rs))
 

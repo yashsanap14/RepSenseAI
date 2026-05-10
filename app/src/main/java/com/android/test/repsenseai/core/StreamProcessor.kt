@@ -1,4 +1,4 @@
-package com.android.test.repsenseai.core
+package com.android.test.repsenseai
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -14,13 +14,12 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
-import com.android.test.repsenseai.utils.ImageConverter
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.*
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class FramePipeline(
+class StreamProcessor(
     private val context: Context,
     private val listener: CameraSourceListener? = null
 ) {
@@ -31,7 +30,7 @@ class FramePipeline(
         private const val TAG = "Camera Source"
     }
 
-    private var yuvConverter: ImageConverter = ImageConverter(context)
+    private var yuvConverter: FrameConverter = FrameConverter(context)
     private lateinit var imageBitmap: Bitmap
 
     /** Detects, characterizes, and connects to a CameraDevice (used for all camera operations) */

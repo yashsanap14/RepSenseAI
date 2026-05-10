@@ -6,10 +6,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-object AngleUtils {
-    /**
-     * Returns the angle at point [b] formed by points a-b-c in degrees, in range [0, 180].
-     */
+object KinematicsUtils {
     fun angleDegrees(a: PointF, b: PointF, c: PointF): Float {
         val abx = a.x - b.x
         val aby = a.y - b.y

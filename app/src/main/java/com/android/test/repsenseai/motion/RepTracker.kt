@@ -1,13 +1,16 @@
 package com.android.test.repsenseai.motion
 
 import android.graphics.PointF
-import com.android.test.repsenseai.data.BodyPart
-import com.android.test.repsenseai.data.Person
+import com.android.test.repsenseai.data.JointType
+import com.android.test.repsenseai.data.PoseFrame
 import kotlin.math.min
 
-class ExerciseAnalyzer(
-    private val squatDownThresholdDeg: Float = 90f,
-    private val standThresholdDeg: Float = 160f,
+class RepTracker(
+    // Loosened defaults to improve real-world rep detection:
+    // - "down" triggers earlier (users often don't reach a perfect 90° knee angle)
+    // - "stand" triggers slightly earlier to avoid requiring a full lockout every time
+    private val squatDownThresholdDeg: Float = 120f,
+    private val standThresholdDeg: Float = 155f,
     private val backStraightThresholdDeg: Float = 140f,
     private val minKeypointScore: Float = 0.2f
 ) {
@@ -43,12 +46,14 @@ class ExerciseAnalyzer(
     private var angleSmoothingEnabled: Boolean = false
     private var prevSmoothedKneeAngle: Float? = null
     private val kneeAngleAlpha = 0.2f
+    private var prevKneeAngleForSpeed: Float? = null
 
     // Hysteresis rep counting
     private var isDown: Boolean = false
     private var frameIndex: Int = 0
     private var lastRepFrame: Int = -10_000
-    private val minGapFrames: Int = 10
+    // Reduced gap to count reps more responsively at moderate FPS.
+    private val minGapFrames: Int = 6
 
     fun setRepCountingEnabled(enabled: Boolean) {
         repCountingEnabled = enabled
@@ -83,8 +88,8 @@ class ExerciseAnalyzer(
         )
     }
 
-    fun analyze(person: Person?): Analysis {
-        if (person == null) {
+    fun analyze(frame: PoseFrame?): Analysis {
+        if (frame == null) {
             return Analysis(
                 kneeAngleDeg = null,
                 backAngleDeg = null,
@@ -96,15 +101,15 @@ class ExerciseAnalyzer(
             )
         }
 
-        val rawLeftKnee = kneeAngle(person, isLeft = true)
-        val rawRightKnee = kneeAngle(person, isLeft = false)
+        val rawLeftKnee = kneeAngle(frame, isLeft = true)
+        val rawRightKnee = kneeAngle(frame, isLeft = false)
         val rawKnee = when {
             rawLeftKnee != null && rawRightKnee != null -> (rawLeftKnee + rawRightKnee) / 2f
             rawLeftKnee != null -> rawLeftKnee
             else -> rawRightKnee
         }
 
-        val back = backAngle(person)
+        val back = backAngle(frame)
 
         // Angle-based smoothing (EMA) on knee angle only
         val knee = if (rawKnee == null) {
@@ -184,10 +189,34 @@ class ExerciseAnalyzer(
         }
 
         // Feedback rules (basic)
-        if (isDown && knee != null && knee > squatDownThresholdDeg) {
+        // Speed cue: large per-frame knee-angle jumps usually indicate fast/jerky motion or unstable detection.
+        if (knee != null) {
+            val prev = prevKneeAngleForSpeed
+            if (prev != null) {
+                val delta = kotlin.math.abs(knee - prev)
+                if (delta > 22f) {
+                    feedback = "Go slow"
+                    formOk = false
+                }
+            }
+            prevKneeAngleForSpeed = knee
+        } else {
+            prevKneeAngleForSpeed = null
+        }
+
+        // Depth cue
+        if (feedback == null && isDown && knee != null && knee > squatDownThresholdDeg) {
             feedback = "Go lower"
             formOk = false
         }
+
+        // Lockout cue (encourage full stand)
+        if (feedback == null && !isDown && knee != null && knee in (squatDownThresholdDeg..standThresholdDeg)) {
+            feedback = "Stand tall"
+            formOk = false
+        }
+
+        // Back posture cue
         if (back != null && back < backStraightThresholdDeg) {
             feedback = if (feedback == null) "Keep back straight" else "$feedback • Keep back straight"
             formOk = false
@@ -209,35 +238,35 @@ class ExerciseAnalyzer(
         )
     }
 
-    private fun kp(person: Person, part: BodyPart): Pair<PointF, Float> {
-        val k = person.keyPoints[part.position]
+    private fun kp(frame: PoseFrame, part: JointType): Pair<PointF, Float> {
+        val k = frame.keyPoints[part.position]
         return Pair(k.coordinate, k.score)
     }
 
-    private fun kneeAngle(person: Person, isLeft: Boolean): Float? {
-        val hip = if (isLeft) BodyPart.LEFT_HIP else BodyPart.RIGHT_HIP
-        val knee = if (isLeft) BodyPart.LEFT_KNEE else BodyPart.RIGHT_KNEE
-        val ankle = if (isLeft) BodyPart.LEFT_ANKLE else BodyPart.RIGHT_ANKLE
-        val (a, sa) = kp(person, hip)
-        val (b, sb) = kp(person, knee)
-        val (c, sc) = kp(person, ankle)
+    private fun kneeAngle(frame: PoseFrame, isLeft: Boolean): Float? {
+        val hip = if (isLeft) JointType.LEFT_HIP else JointType.RIGHT_HIP
+        val knee = if (isLeft) JointType.LEFT_KNEE else JointType.RIGHT_KNEE
+        val ankle = if (isLeft) JointType.LEFT_ANKLE else JointType.RIGHT_ANKLE
+        val (a, sa) = kp(frame, hip)
+        val (b, sb) = kp(frame, knee)
+        val (c, sc) = kp(frame, ankle)
         if (sa < minKeypointScore || sb < minKeypointScore || sc < minKeypointScore) return null
-        return AngleUtils.angleDegrees(a, b, c)
+        return KinematicsUtils.angleDegrees(a, b, c)
     }
 
     /**
      * Back angle approximation: angle at HIP formed by SHOULDER - HIP - KNEE.
      */
-    private fun backAngle(person: Person): Float? {
-        val shoulder = averageIfPresent(person, BodyPart.LEFT_SHOULDER, BodyPart.RIGHT_SHOULDER) ?: return null
-        val hip = averageIfPresent(person, BodyPart.LEFT_HIP, BodyPart.RIGHT_HIP) ?: return null
-        val knee = averageIfPresent(person, BodyPart.LEFT_KNEE, BodyPart.RIGHT_KNEE) ?: return null
-        return AngleUtils.angleDegrees(shoulder.first, hip.first, knee.first)
+    private fun backAngle(frame: PoseFrame): Float? {
+        val shoulder = averageIfPresent(frame, JointType.LEFT_SHOULDER, JointType.RIGHT_SHOULDER) ?: return null
+        val hip = averageIfPresent(frame, JointType.LEFT_HIP, JointType.RIGHT_HIP) ?: return null
+        val knee = averageIfPresent(frame, JointType.LEFT_KNEE, JointType.RIGHT_KNEE) ?: return null
+        return KinematicsUtils.angleDegrees(shoulder.first, hip.first, knee.first)
     }
 
-    private fun averageIfPresent(person: Person, a: BodyPart, b: BodyPart): Pair<PointF, Float>? {
-        val ka = person.keyPoints[a.position]
-        val kb = person.keyPoints[b.position]
+    private fun averageIfPresent(frame: PoseFrame, a: JointType, b: JointType): Pair<PointF, Float>? {
+        val ka = frame.keyPoints[a.position]
+        val kb = frame.keyPoints[b.position]
         if (ka.score < minKeypointScore || kb.score < minKeypointScore) return null
         return Pair(
             PointF(

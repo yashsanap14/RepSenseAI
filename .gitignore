@@ -18,3 +18,9 @@ externalNativeBuild/
 
 # Logs
 *.log
+
+# Project reports / drafts (kept locally, not pushed)
+PROJECT_REPORT.md
+FINAL_REPORT.md
+HUMAN_READABLE_FINAL_REPORT.md
+AI_GENERATED_TEXT_REPORT.md

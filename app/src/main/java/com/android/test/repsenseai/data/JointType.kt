@@ -1,6 +1,6 @@
 package com.android.test.repsenseai.data
 
-enum class BodyPart(val position: Int) {
+enum class JointType(val position: Int) {
     NOSE(0),
     LEFT_EYE(1),
     RIGHT_EYE(2),
@@ -19,7 +19,7 @@ enum class BodyPart(val position: Int) {
     LEFT_ANKLE(15),
     RIGHT_ANKLE(16);
     companion object{
-        private val map = values().associateBy(BodyPart::position)
-        fun fromInt(position: Int): BodyPart = map.getValue(position)
+        private val map = values().associateBy(JointType::position)
+        fun fromInt(position: Int): JointType = map.getValue(position)
     }
 }

@@ -17,7 +17,7 @@ import kotlin.math.min
  *
  * Writes into app-specific storage (no permissions required).
  */
-class MetricsRecorder(
+class PerformanceLogger(
     context: Context,
     private val modelName: String,
     private val delegateName: String,

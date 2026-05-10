@@ -52,7 +52,7 @@
                     android:layout_weight="1"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="Squat"
+                    android:text="Detecting…"
                     android:textColor="#111111"
                     android:textSize="20sp"
                     android:textStyle="bold" />
@@ -66,6 +66,20 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
             </LinearLayout>
+
+            <!-- Feedback (always visible, even when collapsed) -->
+            <TextView
+                android:id="@+id/tvFeedback"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:ellipsize="end"
+                android:gravity="center_horizontal"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="#D32F2F"
+                android:textSize="15sp"
+                tools:text="Keep back straight" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -216,18 +230,6 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="Start Automated Testing" />
-
-                <!-- Feedback -->
-                <TextView
-                    android:id="@+id/tvFeedback"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="center_horizontal"
-                    android:text=""
-                    android:textColor="#D32F2F"
-                    android:textSize="16sp"
-                    tools:text="Go lower" />
 
                 <!-- Metrics -->
                 <LinearLayout
